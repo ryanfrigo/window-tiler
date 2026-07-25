@@ -10,7 +10,7 @@
 # Knobs, all optional:
 #   WINDOW_TILER_BIN_DIR   where to install       (default: ~/.local/bin)
 #   WINDOW_TILER_HOTKEY    skhd hotkey to bind    (default: "cmd + shift - t")
-#   WINDOW_TILER_ARGS      args for the hotkey    (default: "--gap 8")
+#   WINDOW_TILER_ARGS      args for the hotkey    (default: none, so no gaps)
 #   WINDOW_TILER_NO_HOTKEY set to 1 to install the command only
 #   WINDOW_TILER_REF       branch or tag to fetch (default: main)
 
@@ -20,10 +20,13 @@ REPO="${WINDOW_TILER_REPO:-ryanfrigo/window-tiler}"
 REF="${WINDOW_TILER_REF:-main}"
 BIN_DIR="${WINDOW_TILER_BIN_DIR:-$HOME/.local/bin}"
 HOTKEY="${WINDOW_TILER_HOTKEY:-cmd + shift - t}"
-HOTKEY_ARGS="${WINDOW_TILER_ARGS:---gap 8}"
+# Empty by default, so windows tile flush against each other. Set it to
+# something like "--gap 8" if you want breathing room between them.
+HOTKEY_ARGS="${WINDOW_TILER_ARGS-}"
 NO_HOTKEY="${WINDOW_TILER_NO_HOTKEY:-0}"
 SKHDRC="${WINDOW_TILER_SKHDRC:-$HOME/.skhdrc}"
 TARGET="$BIN_DIR/window-tiler"
+HOTKEY_CMD="$TARGET${HOTKEY_ARGS:+ $HOTKEY_ARGS}"
 
 say()  { printf '  %s\n' "$1"; }
 step() { printf '\n==> %s\n' "$1"; }
@@ -77,14 +80,14 @@ else
     else
       warn "Homebrew not found, so skhd could not be installed."
       warn "Install Homebrew (https://brew.sh) and re-run, or bind the hotkey yourself:"
-      warn "    $TARGET $HOTKEY_ARGS"
+      warn "    $HOTKEY_CMD"
       NO_HOTKEY=1
     fi
   fi
 fi
 
 if [ "$NO_HOTKEY" != "1" ]; then
-  BINDING="$HOTKEY : $TARGET $HOTKEY_ARGS"
+  BINDING="$HOTKEY : $HOTKEY_CMD"
 
   if [ -f "$SKHDRC" ] && grep -qF "$TARGET" "$SKHDRC"; then
     say "binding already present in $SKHDRC, leaving it alone"
@@ -92,7 +95,7 @@ if [ "$NO_HOTKEY" != "1" ]; then
     # Somebody else already owns this hotkey. Never silently steal it.
     warn "$HOTKEY is already bound to something else in $SKHDRC."
     warn "Leaving your config untouched. To bind a different key, add:"
-    warn "    <your hotkey> : $TARGET $HOTKEY_ARGS"
+    warn "    <your hotkey> : $HOTKEY_CMD"
   else
     if [ -f "$SKHDRC" ]; then
       BACKUP="$SKHDRC.backup.$(date +%Y%m%d%H%M%S)"

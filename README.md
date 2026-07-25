@@ -23,7 +23,7 @@ It picks the grid shape from the screen size and the window count, aiming for ce
 curl -fsSL https://raw.githubusercontent.com/ryanfrigo/window-tiler/main/install.sh | bash
 ```
 
-That installs the `window-tiler` command to `~/.local/bin`, installs [skhd](https://github.com/koekeishiya/skhd) if you don't have it, and binds <kbd>⌘</kbd><kbd>⇧</kbd><kbd>T</kbd> to tile the frontmost app.
+That installs the `window-tiler` command to `~/.local/bin`, installs [skhd](https://github.com/koekeishiya/skhd) if you don't have it, and binds <kbd>⌘</kbd><kbd>⇧</kbd><kbd>T</kbd> to tile the frontmost app. Windows tile flush by default; pass `--gap` if you want space between them.
 
 macOS will ask for Accessibility permission the first time, because moving another app's windows is privileged. Grant it to `skhd` (for the hotkey) or to your terminal (for running the command by hand) under **System Settings → Privacy & Security → Accessibility**.
 
@@ -74,7 +74,7 @@ window-tiler --list               # show which windows it considers tileable
 The installer writes a line to `~/.skhdrc`. Edit it to taste:
 
 ```
-cmd + shift - t : /Users/you/.local/bin/window-tiler --gap 8
+cmd + shift - t : /Users/you/.local/bin/window-tiler
 ```
 
 Then `skhd --restart-service`. skhd's syntax is documented [here](https://github.com/koekeishiya/skhd).
@@ -83,7 +83,10 @@ Handy variants:
 
 ```
 # tile every app, not just the front one
-cmd + shift - a : ~/.local/bin/window-tiler --all --gap 8
+cmd + shift - a : ~/.local/bin/window-tiler --all
+
+# a little breathing room between windows
+cmd + shift - g : ~/.local/bin/window-tiler --gap 8
 
 # wide cells, for browsers and editors
 cmd + shift - w : ~/.local/bin/window-tiler --aspect 1.6
