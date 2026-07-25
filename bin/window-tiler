@@ -1,0 +1,307 @@
+#!/usr/bin/env bash
+#
+# window-tiler — tile macOS windows into an even grid that fills the screen.
+#
+# The grid shape is chosen dynamically from the screen size and the number of
+# windows, so cells stay a usable shape instead of degenerating into slivers.
+#
+# No third-party dependencies. Screen geometry comes from AppKit (via JXA) and
+# window placement from the macOS Accessibility API (via AppleScript and
+# System Events), both through osascript.
+#
+# https://github.com/ryanfrigo/window-tiler
+
+set -uo pipefail
+
+VERSION="1.0.0"
+PROG="${0##*/}"
+
+MODE="frontmost"   # frontmost | app | all
+APP=""
+ASPECT="${WINDOW_TILER_ASPECT:-1.1}"
+GAP="${WINDOW_TILER_GAP:-0}"
+DRY="false"
+LIST="false"
+
+usage() {
+  cat <<EOF
+$PROG $VERSION — tile macOS windows into an even grid.
+
+USAGE
+  $PROG [options]
+
+By default it tiles every visible window of the frontmost application onto the
+active screen.
+
+OPTIONS
+  -a, --app NAME    Tile windows of NAME instead of the frontmost app.
+                    Use the process name, e.g. "iTerm2", "Safari", "Code".
+      --all         Tile visible windows of every ordinary app. Loud, but handy.
+      --aspect N    Preferred cell width/height ratio (default: $ASPECT).
+                    Higher is wider; ~1.1 reads well for terminals.
+      --gap N       Pixels between windows and around the screen edge
+                    (default: $GAP).
+  -n, --dry-run     Print the layout it would apply, and change nothing.
+  -l, --list        List the windows it considers tileable, then exit.
+  -h, --help        Show this help.
+  -v, --version     Show the version.
+
+ENVIRONMENT
+  WINDOW_TILER_ASPECT   Default for --aspect.
+  WINDOW_TILER_GAP      Default for --gap.
+
+NOTES
+  Windows are tiled onto the active screen (the one holding the focused
+  window), including any that started out on another display.
+
+  Minimized, full-screen and non-standard windows (panels, sheets, dialogs)
+  are left alone.
+
+  Whatever runs $PROG needs Accessibility permission:
+  System Settings > Privacy & Security > Accessibility.
+EOF
+}
+
+die() { printf '%s: %s\n' "$PROG" "$1" >&2; exit 1; }
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -a|--app)     [ $# -ge 2 ] || die "--app needs an application name"; APP="$2"; MODE="app"; shift 2 ;;
+    --all)        MODE="all"; shift ;;
+    --aspect)     [ $# -ge 2 ] || die "--aspect needs a number"; ASPECT="$2"; shift 2 ;;
+    --gap)        [ $# -ge 2 ] || die "--gap needs a number"; GAP="$2"; shift 2 ;;
+    -n|--dry-run) DRY="true"; shift ;;
+    -l|--list)    LIST="true"; shift ;;
+    -h|--help)    usage; exit 0 ;;
+    -v|--version) printf '%s %s\n' "$PROG" "$VERSION"; exit 0 ;;
+    *)            die "unknown option: $1 (try --help)" ;;
+  esac
+done
+
+[ "$(uname -s)" = "Darwin" ] || die "macOS only."
+
+case "$ASPECT" in ''|*[!0-9.]*) die "--aspect must be a positive number, got: $ASPECT" ;; esac
+case "$GAP"    in ''|*[!0-9]*)  die "--gap must be a whole number of pixels, got: $GAP" ;; esac
+
+# 1) Usable geometry of the active screen, in Accessibility coordinates.
+#
+# AppKit uses a bottom-left origin measured from the primary screen, while the
+# Accessibility API uses a top-left origin. visibleFrame already excludes the
+# menu bar and the Dock. mainScreen is the screen holding the focused window.
+GEOMETRY=$(/usr/bin/osascript -l JavaScript <<'JXA' 2>/dev/null
+function run() {
+  ObjC.import("AppKit");
+  var primaryH = $.NSScreen.screens.objectAtIndex(0).frame.size.height;
+  var v = $.NSScreen.mainScreen.visibleFrame;
+  return [
+    Math.round(v.origin.x),
+    Math.round(primaryH - (v.origin.y + v.size.height)),
+    Math.round(v.size.width),
+    Math.round(v.size.height)
+  ].join(" ");
+}
+JXA
+)
+
+read -r LEFT TOP USABLE_W USABLE_H <<<"$GEOMETRY"
+[ -n "${USABLE_H:-}" ] || die "could not read screen geometry"
+
+# 2) Enumerate, lay out and place. AppleScript rather than JXA on purpose:
+#    Apple Event errors in JXA can surface outside the try/catch that should
+#    contain them, which makes per-window failures unrecoverable. AppleScript's
+#    try blocks behave, and dead or unresponsive windows are common enough here
+#    that per-window recovery matters.
+RESULT=$(/usr/bin/osascript - "$LEFT" "$TOP" "$USABLE_W" "$USABLE_H" "$ASPECT" "$GAP" "$MODE" "$APP" "$DRY" "$LIST" <<'APPLESCRIPT'
+on run argv
+  set leftEdge to (item 1 of argv) as integer
+  set topEdge to (item 2 of argv) as integer
+  set usableW to (item 3 of argv) as integer
+  set usableH to (item 4 of argv) as integer
+  set targetAspect to (item 5 of argv) as real
+  set gapPx to (item 6 of argv) as integer
+  set runMode to item 7 of argv
+  set appName to item 8 of argv
+  set dryRun to ((item 9 of argv) is "true")
+  set listOnly to ((item 10 of argv) is "true")
+
+  set LF to (ASCII character 10)
+
+  tell application "System Events"
+    -- Which processes are we looking at?
+    if runMode is "app" then
+      try
+        set procs to {first application process whose name is appName}
+      on error
+        return "window-tiler: no running application named \"" & appName & "\""
+      end try
+    else if runMode is "all" then
+      set procs to (every application process whose background only is false)
+    else
+      try
+        set procs to {first application process whose frontmost is true}
+      on error
+        return "window-tiler: could not determine the frontmost application"
+      end try
+    end if
+
+    -- Collect tileable windows as {processRef, windowIndex, appName, label}.
+    set cands to {}
+    repeat with p in procs
+      set pName to "?"
+      try
+        set pName to name of p
+      end try
+      set winCount to 0
+      try
+        set winCount to count of windows of p
+      end try
+      repeat with i from 1 to winCount
+        try
+          -- The window list is a snapshot and can hold references to windows
+          -- that have already gone away; those throw on every attribute and
+          -- are dropped here.
+          set sr to subrole of window i of p
+          set isMin to value of attribute "AXMinimized" of window i of p
+          set pz to position of window i of p
+          set sz to size of window i of p
+
+          set isFull to false
+          try
+            set isFull to value of attribute "AXFullScreen" of window i of p
+          end try
+
+          -- Full-screen windows own their own Space and must not be moved.
+          if sr is "AXStandardWindow" and isMin is false and isFull is false then
+            set label to ""
+            try
+              set label to name of window i of p
+            end try
+            set desc to pName & " — " & ((item 1 of pz) as text) & "," & ¬
+              ((item 2 of pz) as text) & " " & ((item 1 of sz) as text) & "x" & ¬
+              ((item 2 of sz) as text)
+            if label is not "" then set desc to desc & "  " & label
+            set end of cands to {contents of p, i, desc}
+          end if
+        end try
+      end repeat
+    end repeat
+
+    set n to count of cands
+    if n is 0 then return "window-tiler: no tileable windows"
+
+    if listOnly then
+      set out to (n as text) & " tileable window(s):"
+      repeat with k from 1 to n
+        set out to out & LF & "  [" & ((k - 1) as text) & "] " & (item 3 of (item k of cands))
+      end repeat
+      return out
+    end if
+
+    -- Pick the grid shape: try every row count, keep whichever produces cells
+    -- closest to the preferred aspect ratio.
+    set bestCols to 1
+    set bestRows to 1
+    set bestScore to -1
+    repeat with rws from 1 to n
+      set cls to (n + rws - 1) div rws
+      set arws to (n + cls - 1) div cls
+      set sc to ((usableW / cls) / (usableH / arws)) - targetAspect
+      if sc < 0 then set sc to -sc
+      if bestScore is -1 or sc < bestScore then
+        set bestScore to sc
+        set bestCols to cls
+        set bestRows to arws
+      end if
+    end repeat
+
+    set gridLeft to leftEdge + gapPx
+    set gridTop to topEdge + gapPx
+    set gridW to usableW - 2 * gapPx
+    set gridH to usableH - 2 * gapPx
+    set rowH to (gridH - (bestRows - 1) * gapPx) div bestRows
+    set shape to (bestCols as text) & " x " & (bestRows as text) & " grid"
+
+    set placed to 0
+    set out to ""
+    repeat with k from 1 to n
+      set rowIdx to (k - 1) div bestCols
+      set colIdx to (k - 1) mod bestCols
+      set isLastRow to (rowIdx is (bestRows - 1))
+
+      -- The final row may be short, so stretch its cells to fill the width.
+      if isLastRow then
+        set inRow to n - bestCols * (bestRows - 1)
+      else
+        set inRow to bestCols
+      end if
+      set cellW to (gridW - (inRow - 1) * gapPx) div inRow
+
+      set x to gridLeft + colIdx * (cellW + gapPx)
+      set y to gridTop + rowIdx * (rowH + gapPx)
+      -- The last cell in each direction absorbs the rounding remainder.
+      if colIdx is (inRow - 1) then
+        set cw to gridLeft + gridW - x
+      else
+        set cw to cellW
+      end if
+      if isLastRow then
+        set ch to gridTop + gridH - y
+      else
+        set ch to rowH
+      end if
+
+      set entry to item k of cands
+      if dryRun then
+        set out to out & LF & "  " & (item 3 of entry) & LF & "      ->  " & ¬
+          (x as text) & "," & (y as text) & " " & (cw as text) & "x" & (ch as text)
+      else
+        set procRef to item 1 of entry
+        set winIdx to item 2 of entry
+        -- Inline specifiers on purpose: assigning through an intermediate
+        -- variable that already holds a window makes AppleScript write to the
+        -- referenced object instead of rebinding, which fails with -10006.
+        --
+        -- Position first, then size, then position again: some apps clamp one
+        -- against the other and need a second pass to settle.
+        try
+          set position of window winIdx of procRef to {x, y}
+        end try
+        try
+          set size of window winIdx of procRef to {cw, ch}
+        end try
+        try
+          set position of window winIdx of procRef to {x, y}
+        end try
+
+        -- Trust the window, not the return code: read the frame back and only
+        -- count it if it actually landed. Apps with a minimum size or fixed
+        -- aspect can silently refuse.
+        try
+          set nowPos to position of window winIdx of procRef
+          set dx to (item 1 of nowPos) - x
+          set dy to (item 2 of nowPos) - y
+          if dx < 0 then set dx to -dx
+          if dy < 0 then set dy to -dy
+          if dx ≤ 5 and dy ≤ 5 then set placed to placed + 1
+        end try
+      end if
+    end repeat
+
+    if dryRun then
+      return "dry run: " & (n as text) & " window(s) into a " & shape & out
+    end if
+    return "tiled " & (placed as text) & "/" & (n as text) & " window(s) into a " & shape
+  end tell
+end run
+APPLESCRIPT
+)
+STATUS=$?
+
+# The AppleScript reports its own failures as text so that a per-window problem
+# never aborts the run; surface those as a non-zero exit.
+case "$RESULT" in
+  "$PROG: "*) printf '%s\n' "$RESULT" >&2; exit 1 ;;
+esac
+[ "$STATUS" -eq 0 ] || { printf '%s\n' "$RESULT" >&2; exit "$STATUS"; }
+
+printf '%s\n' "$RESULT"
