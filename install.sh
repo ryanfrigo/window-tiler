@@ -9,7 +9,7 @@
 #
 # Knobs, all optional:
 #   WINDOW_TILER_BIN_DIR   where to install       (default: ~/.local/bin)
-#   WINDOW_TILER_HOTKEY    skhd hotkey to bind    (default: "cmd + shift - t")
+#   WINDOW_TILER_HOTKEY    skhd hotkey to bind    (default: "cmd + alt - t")
 #   WINDOW_TILER_ARGS      args for the hotkey    (default: none, so no gaps)
 #   WINDOW_TILER_NO_HOTKEY set to 1 to install the command only
 #   WINDOW_TILER_REF       branch or tag to fetch (default: main)
@@ -19,7 +19,9 @@ set -euo pipefail
 REPO="${WINDOW_TILER_REPO:-ryanfrigo/window-tiler}"
 REF="${WINDOW_TILER_REF:-main}"
 BIN_DIR="${WINDOW_TILER_BIN_DIR:-$HOME/.local/bin}"
-HOTKEY="${WINDOW_TILER_HOTKEY:-cmd + shift - t}"
+# cmd + shift - t is "reopen closed tab" in every browser, so it is not a
+# neighbourly default to steal. skhd grabs hotkeys globally.
+HOTKEY="${WINDOW_TILER_HOTKEY:-cmd + alt - t}"
 # Empty by default, so windows tile flush against each other. Set it to
 # something like "--gap 8" if you want breathing room between them.
 HOTKEY_ARGS="${WINDOW_TILER_ARGS-}"
