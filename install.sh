@@ -78,7 +78,10 @@ else
   if ! command -v skhd >/dev/null 2>&1; then
     if command -v brew >/dev/null 2>&1; then
       say "installing skhd (hotkey daemon)..."
-      brew install koekeishiya/formulae/skhd >/dev/null || die "brew install skhd failed"
+      # </dev/null matters: piped into bash, stdin *is* the rest of this
+      # script, and brew reads from it. Without this, brew eats the remaining
+      # lines and the install stops here, halfway done.
+      brew install koekeishiya/formulae/skhd >/dev/null </dev/null || die "brew install skhd failed"
     else
       warn "Homebrew not found, so skhd could not be installed."
       warn "Install Homebrew (https://brew.sh) and re-run, or bind the hotkey yourself:"
@@ -112,9 +115,9 @@ if [ "$NO_HOTKEY" != "1" ]; then
     say "added binding to $SKHDRC"
   fi
 
-  if skhd --restart-service >/dev/null 2>&1; then
+  if skhd --restart-service >/dev/null 2>&1 </dev/null; then
     say "restarted the skhd service"
-  elif skhd --start-service >/dev/null 2>&1; then
+  elif skhd --start-service >/dev/null 2>&1 </dev/null; then
     say "started the skhd service"
   else
     warn "could not start skhd automatically. Run: skhd --start-service"
