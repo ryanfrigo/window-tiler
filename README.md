@@ -55,6 +55,8 @@ chmod +x ~/.local/bin/window-tiler
 window-tiler                      # tile the frontmost app's windows
 window-tiler --app "Google Chrome"  # tile a specific app
 window-tiler --all                # tile everything on screen
+window-tiler --left               # tile into the left half of the screen
+window-tiler --right              # tile into the right half of the screen
 window-tiler --gap 8              # leave 8px between windows
 window-tiler --aspect 1.6         # prefer wider cells
 window-tiler --dry-run            # print the layout, change nothing
@@ -69,6 +71,7 @@ window-tiler --list               # show which windows it considers tileable
 | --- | --- |
 | `-a`, `--app NAME` | Tile `NAME` instead of the frontmost app. Use the process name (`iTerm2`, `Safari`, `Code`). |
 | `--all` | Tile visible windows of every ordinary app. |
+| `--left`, `--right` | Tile into that half of the screen only. The grid is worked out for the half, so the other half stays free. |
 | `--aspect N` | Preferred cell width/height ratio. Default `1.1`. Higher is wider. |
 | `--gap N` | Pixels between windows and around the screen edge. Default `0`. |
 | `-n`, `--dry-run` | Print the layout it would apply. |

@@ -13,11 +13,12 @@
 
 set -uo pipefail
 
-VERSION="1.0.0"
+VERSION="1.1.0"
 PROG="${0##*/}"
 
 MODE="frontmost"   # frontmost | app | all
 APP=""
+HALF=""            # "" (whole screen) | left | right
 ASPECT="${WINDOW_TILER_ASPECT:-1.1}"
 GAP="${WINDOW_TILER_GAP:-0}"
 DRY="false"
@@ -37,6 +38,8 @@ OPTIONS
   -a, --app NAME    Tile windows of NAME instead of the frontmost app.
                     Use the process name, e.g. "iTerm2", "Safari", "Code".
       --all         Tile visible windows of every ordinary app. Loud, but handy.
+      --left        Tile into the left half of the screen only.
+      --right       Tile into the right half of the screen only.
       --aspect N    Preferred cell width/height ratio (default: $ASPECT).
                     Higher is wider; ~1.1 reads well for terminals.
       --gap N       Pixels between windows and around the screen edge
@@ -68,6 +71,8 @@ while [ $# -gt 0 ]; do
   case "$1" in
     -a|--app)     [ $# -ge 2 ] || die "--app needs an application name"; APP="$2"; MODE="app"; shift 2 ;;
     --all)        MODE="all"; shift ;;
+    --left)       HALF="left"; shift ;;
+    --right)      HALF="right"; shift ;;
     --aspect)     [ $# -ge 2 ] || die "--aspect needs a number"; ASPECT="$2"; shift 2 ;;
     --gap)        [ $# -ge 2 ] || die "--gap needs a number"; GAP="$2"; shift 2 ;;
     -n|--dry-run) DRY="true"; shift ;;
@@ -105,6 +110,16 @@ JXA
 
 read -r LEFT TOP USABLE_W USABLE_H <<<"$GEOMETRY"
 [ -n "${USABLE_H:-}" ] || die "could not read screen geometry"
+
+# --left / --right shrink the usable area to that half; everything after this
+# point tiles into whatever rectangle it is given. With a gap, the two halves
+# share one gap at the seam instead of doubling it.
+case "$HALF" in
+  left)  USABLE_W=$(( (USABLE_W + GAP) / 2 )) ;;
+  right) HALF_W=$(( (USABLE_W + GAP) / 2 ))
+         LEFT=$(( LEFT + USABLE_W - HALF_W ))
+         USABLE_W=$HALF_W ;;
+esac
 
 # 2) Enumerate, lay out and place. AppleScript rather than JXA on purpose:
 #    Apple Event errors in JXA can surface outside the try/catch that should
@@ -304,4 +319,6 @@ case "$RESULT" in
 esac
 [ "$STATUS" -eq 0 ] || { printf '%s\n' "$RESULT" >&2; exit "$STATUS"; }
 
+# Name the half on the summary line (the first " grid" in the output).
+[ -z "$HALF" ] || RESULT="${RESULT/ grid/ grid on the $HALF half}"
 printf '%s\n' "$RESULT"
